@@ -1,0 +1,14 @@
+# Datos: nunca se suben
+data/
+
+# Secretos
+.env
+
+# Python
+__pycache__/
+.venv/
+*.pyc
+
+# Spark
+spark-warehouse/
+metastore_db/
