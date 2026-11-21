@@ -1,0 +1,6 @@
+geopandas
+sqlalchemy
+geoalchemy2
+psycopg[binary]
+python-dotenv
+ipykernel
