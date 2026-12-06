@@ -34,22 +34,42 @@ df["LONGITUD"] = pd.to_numeric(df["LONGITUD"], errors="coerce")
 df.columns = df.columns.str.lower()   # en PostgreSQL, nombres en minúsculas
 print(f"Filas CDMX: {len(df):,}  | sin coordenadas: {df['latitud'].isna().sum()}")
 
-# 3) Subir la tabla sin geometría (se reemplaza si ya existe: idempotente)
-df.to_sql("denue_abarrotes", engine, schema="inegi",
+# 3) Subir a una tabla de staging: nada depende de ella, así que se puede reemplazar
+df.to_sql("stg_denue_abarrotes", engine, schema="inegi",
           if_exists="replace", index=False, chunksize=5000)
 
-# 4) Crear la geometría dentro de PostGIS: 4326 -> 6372
+# 4) De staging a la tabla final, en UNA transacción (si falla, no se pierde nada)
 with engine.begin() as con:
-    con.execute(text("ALTER TABLE inegi.denue_abarrotes ADD PRIMARY KEY (id)"))
-    con.execute(text("ALTER TABLE inegi.denue_abarrotes "
-                     "ADD COLUMN geom geometry(Point, 6372)"))
+    # La primera vez crea la tabla; después ya existe y no la toca
     con.execute(text("""
-        UPDATE inegi.denue_abarrotes
-        SET geom = ST_Transform(
-                     ST_SetSRID(ST_MakePoint(longitud, latitud), 4326), 6372)
+        CREATE TABLE IF NOT EXISTS inegi.denue_abarrotes (
+            id text PRIMARY KEY,
+            clee text, nom_estab text, nombre_act text, per_ocu text,
+            cod_postal text, cve_ent text, cve_mun text, municipio text,
+            cve_loc text, cve_ageb text, cve_mza text,
+            latitud double precision, longitud double precision,
+            fecha_alta text,
+            geom geometry(Point, 6372)
+        )"""))
+    con.execute(text("CREATE INDEX IF NOT EXISTS denue_abarrotes_geom_idx "
+                     "ON inegi.denue_abarrotes USING GIST (geom)"))
+
+    # Vaciar SIN borrar: las vistas que dependen de la tabla sobreviven
+    con.execute(text("TRUNCATE inegi.denue_abarrotes"))
+    con.execute(text("""
+        INSERT INTO inegi.denue_abarrotes
+        SELECT id, clee, nom_estab, nombre_act, per_ocu, cod_postal,
+               cve_ent, cve_mun, municipio, cve_loc, cve_ageb, cve_mza,
+               latitud, longitud, fecha_alta,
+               ST_Transform(ST_SetSRID(ST_MakePoint(longitud, latitud), 4326), 6372)
+        FROM inegi.stg_denue_abarrotes
         WHERE longitud IS NOT NULL AND latitud IS NOT NULL
     """))
-    con.execute(text("CREATE INDEX denue_abarrotes_geom_idx "
-                     "ON inegi.denue_abarrotes USING GIST (geom)"))
+    con.execute(text("DROP TABLE inegi.stg_denue_abarrotes"))
+
+    # Refrescar la vista materializada, si ya existe
+    if con.execute(text("SELECT to_regclass('inegi.mv_abarrotes_ageb')")).scalar():
+        con.execute(text("REFRESH MATERIALIZED VIEW inegi.mv_abarrotes_ageb"))
+
     n = con.execute(text("SELECT count(geom) FROM inegi.denue_abarrotes")).scalar()
 print(f"Puntos con geometría en 6372: {n:,}")
