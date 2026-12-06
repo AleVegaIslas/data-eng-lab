@@ -35,6 +35,8 @@ SELECT srid, auth_name, LEFT(srtext, 80) AS inicio_definicion
 FROM spatial_ref_sys
 WHERE srid IN (4326, 6372);
 
+CREATE SCHEMA inegi;
+
 
 
 
